@@ -1,0 +1,26 @@
+# Core Data Processing (tương thích Python 3.13)
+numpy==2.4.0
+pandas==2.3.3
+pyarrow==22.0.0
+scipy==1.16.3
+
+# Financial Data API (cài qua kho chính thức Vnstock)
+--extra-index-url https://vnstocks.com/api/packages
+vnstock>=6.0.0,<7
+vnstock-oapi>=0.1.0,<1
+
+# Statistical & Machine Learning Models
+statsmodels==0.15.0
+scikit-learn==1.8.0
+
+# Deep Learning
+torch==2.10.0
+
+# Visualization & Notebooks
+matplotlib==3.10.8
+seaborn==0.13.2
+jupyter==1.1.1
+ipykernel==7.2.0
+
+# Interactive Dashboard
+streamlit==1.52.2
