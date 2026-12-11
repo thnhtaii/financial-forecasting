@@ -4,10 +4,11 @@ pandas==2.3.3
 pyarrow==22.0.0
 scipy==1.16.3
 
-# Financial Data API (cài qua kho chính thức Vnstock)
+# Financial Data API & Technical Analysis (vnstock cài qua kho chính thức Vnstock)
 --extra-index-url https://vnstocks.com/api/packages
-vnstock>=6.0.0,<7
-vnstock-oapi>=0.1.0,<1
+vnstock==6.0.3
+vnstock-oapi==0.1.4
+ta==0.11.0
 
 # Statistical & Machine Learning Models
 statsmodels==0.15.0

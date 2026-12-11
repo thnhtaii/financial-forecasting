@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 
 from src.config import COMPARISON_RESULTS_PATH
-from src.metrics import compute_all_metrics
+from src.metrics import evaluate_predictions
 
 
 def build_comparison_table(
@@ -16,10 +16,10 @@ def build_comparison_table(
     output_path: Path = COMPARISON_RESULTS_PATH,
 ) -> pd.DataFrame:
     """Tính RMSE, MAE, MAPE cho từng mô hình và lưu bảng kết quả ra CSV."""
-    rows = []
-    for model_name, y_pred in model_predictions.items():
-        scores = compute_all_metrics(y_true, y_pred)
-        rows.append({"Model": model_name, **scores})
+    rows = [
+        evaluate_predictions(y_true, y_pred, model_name=model_name)
+        for model_name, y_pred in model_predictions.items()
+    ]
 
     results_df = pd.DataFrame(rows).sort_values("RMSE").reset_index(drop=True)
     output_path.parent.mkdir(parents=True, exist_ok=True)

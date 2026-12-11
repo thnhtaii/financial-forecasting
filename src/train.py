@@ -19,7 +19,7 @@ from src.config import (
     VNINDEX_RAW_PATH,
 )
 from src.features import add_technical_indicators
-from src.metrics import compute_all_metrics
+from src.metrics import evaluate_predictions
 from src.models.baseline import NaivePersistenceModel
 from src.models.statistical import ARIMAModel
 from src.preprocessing import chronological_split, clean_time_series
@@ -66,7 +66,7 @@ def run_pipeline() -> None:
     naive = NaivePersistenceModel()
     test_vals = test_df[TARGET_COL].to_numpy()
     naive_preds = naive.predict(test_vals)
-    naive_metrics = compute_all_metrics(test_vals[1:], naive_preds)
+    naive_metrics = evaluate_predictions(test_vals[1:], naive_preds, model_name="Naive Baseline")
     print(f"[Naive Baseline] Test metrics: {naive_metrics}")
 
     # 2. Huấn luyện và lưu ARIMA(1,1,1) mẫu
