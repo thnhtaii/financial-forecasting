@@ -9,38 +9,65 @@ import pandas as pd
 from src.config import (
     END_DATE,
     GDP_RAW_CSV_PATH,
-    INDEX_SYMBOL,
     SECTOR_STOCKS_RAW_PATH,
     SECTOR_SYMBOLS,
+    SOURCE,
     START_DATE,
+    SYMBOL,
     VNINDEX_RAW_PATH,
 )
 
 
-def _load_vnstock_cls():
-    """Nạp động lớp Vnstock để tránh lỗi import khi chưa cài gói vnstock."""
+def _load_vnstock_module():
+    """Nạp động gói vnstock để tránh lỗi import khi chưa cài đặt."""
     try:
-        module = importlib.import_module("vnstock")
-        return getattr(module, "Vnstock")
-    except (ImportError, AttributeError) as exc:
+        return importlib.import_module("vnstock")
+    except ImportError as exc:
         raise ImportError(
             "Chưa cài đặt 'vnstock'. Hãy cài từ kho chính thức Vnstock:\n"
             'pip install -U --extra-index-url https://vnstocks.com/api/packages "vnstock>=6.0.0,<7" "vnstock-oapi>=0.1.0,<1"'
         ) from exc
 
 
+def _fetch_history_via_vnstock(
+    symbol: str,
+    start_date: str,
+    end_date: str,
+    source: str,
+    is_index: bool = False,
+) -> pd.DataFrame:
+    """Tải dữ liệu lịch sử OHLCV tương thích cả vnstock 6.x (Market API) và 3.x."""
+    vnstock_mod = _load_vnstock_module()
+
+    # vnstock >= 6.0 (dùng Market API; các nguồn hỗ trợ: dnse, tcbs, ssi, fhsc)
+    if hasattr(vnstock_mod, "Market"):
+        market = vnstock_mod.Market(source=source)
+        asset = market.index(symbol) if is_index else market.equity(symbol)
+        return asset.history(start=start_date, end=end_date, interval="1D")
+
+    # Tương thích ngược với vnstock 3.x
+    if hasattr(vnstock_mod, "Vnstock"):
+        stock = vnstock_mod.Vnstock().stock(symbol=symbol, source=source)
+        return stock.quote.history(start=start_date, end=end_date, interval="1D")
+
+    raise RuntimeError("Phiên bản vnstock hiện tại không hỗ trợ Market API hoặc Vnstock API.")
+
+
 def fetch_vnindex_data(
-    symbol: str = INDEX_SYMBOL,
+    symbol: str = SYMBOL,
     start_date: str = START_DATE,
     end_date: str = END_DATE,
     output_path: Path = VNINDEX_RAW_PATH,
-    source: str = "VCI",
+    source: str = SOURCE,
 ) -> pd.DataFrame:
     """Tải dữ liệu lịch sử VN-Index từ thư viện vnstock và lưu vào data/raw/."""
-    vnstock_cls = _load_vnstock_cls()
-
-    stock = vnstock_cls().stock(symbol=symbol, source=source)
-    df = stock.quote.history(start=start_date, end=end_date, interval="1D")
+    df = _fetch_history_via_vnstock(
+        symbol=symbol,
+        start_date=start_date,
+        end_date=end_date,
+        source=source,
+        is_index=True,
+    )
     output_path.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(output_path, index=False)
     return df
@@ -51,15 +78,18 @@ def fetch_sector_stocks(
     start_date: str = START_DATE,
     end_date: str = END_DATE,
     output_path: Path = SECTOR_STOCKS_RAW_PATH,
-    source: str = "VCI",
+    source: str = SOURCE,
 ) -> pd.DataFrame:
     """Tải dữ liệu rổ cổ phiếu ngành phục vụ thử nghiệm đa biến và lưu dạng Parquet."""
-    vnstock_cls = _load_vnstock_cls()
-
     frames = []
     for sym in symbols:
-        stock = vnstock_cls().stock(symbol=sym, source=source)
-        df = stock.quote.history(start=start_date, end=end_date, interval="1D")
+        df = _fetch_history_via_vnstock(
+            symbol=sym,
+            start_date=start_date,
+            end_date=end_date,
+            source=source,
+            is_index=False,
+        )
         df["symbol"] = sym
         frames.append(df)
 
@@ -98,4 +128,3 @@ def load_worldbank_gdp(
         long_df = long_df[long_df["Country Code"] == country_code].copy()
 
     return long_df.sort_values(["Country Code", "year"]).reset_index(drop=True)
-

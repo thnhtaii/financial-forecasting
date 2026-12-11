@@ -1,48 +1,54 @@
-"""Cấu hình trung tâm cho toàn bộ pipeline dự báo tài chính."""
+"""Quản lý tham số tập trung cho cả nhóm (3 thành viên)."""
 
 from pathlib import Path
 
-# Đường dẫn thư mục dự án
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = PROJECT_ROOT / "data"
-RAW_DATA_DIR = DATA_DIR / "raw"
-PROCESSED_DATA_DIR = DATA_DIR / "processed"
-OUTPUTS_DIR = PROJECT_ROOT / "outputs"
+# Đường dẫn gốc của dự án
+ROOT_DIR = Path(__file__).resolve().parent.parent
+DATA_RAW_DIR = ROOT_DIR / "data" / "raw"
+DATA_PROCESSED_DIR = ROOT_DIR / "data" / "processed"
+OUTPUTS_DIR = ROOT_DIR / "outputs"
+OUTPUT_FIGURES_DIR = OUTPUTS_DIR / "figures"
 SAVED_MODELS_DIR = OUTPUTS_DIR / "saved_models"
-FIGURES_DIR = OUTPUTS_DIR / "figures"
 
-# Đường dẫn tệp dữ liệu gốc (không chỉnh sửa tay)
-VNINDEX_RAW_PATH = RAW_DATA_DIR / "vnindex_daily_2020_2026.csv"
-SECTOR_STOCKS_RAW_PATH = RAW_DATA_DIR / "sector_stocks_raw.parquet"
-GDP_RAW_DIR = RAW_DATA_DIR / "API_NY.GDP.MKTP.KD.ZG_DS2_en_csv_v2_258059"
+# Alias tương thích với các module khác
+PROJECT_ROOT = ROOT_DIR
+RAW_DATA_DIR = DATA_RAW_DIR
+PROCESSED_DATA_DIR = DATA_PROCESSED_DIR
+FIGURES_DIR = OUTPUT_FIGURES_DIR
+
+# Đường dẫn tệp dữ liệu gốc (tuyệt đối không chỉnh sửa tay)
+VNINDEX_RAW_PATH = DATA_RAW_DIR / "vnindex_daily_2020_2026.csv"
+SECTOR_STOCKS_RAW_PATH = DATA_RAW_DIR / "sector_stocks_raw.parquet"
+GDP_RAW_DIR = DATA_RAW_DIR / "API_NY.GDP.MKTP.KD.ZG_DS2_en_csv_v2_258059"
 GDP_RAW_CSV_PATH = GDP_RAW_DIR / "API_NY.GDP.MKTP.KD.ZG_DS2_en_csv_v2_258059.csv"
 
 # Đường dẫn tệp dữ liệu đã xử lý
-VNINDEX_CLEANED_PATH = PROCESSED_DATA_DIR / "vnindex_cleaned.csv"
-VNINDEX_FEATURES_PATH = PROCESSED_DATA_DIR / "vnindex_features.parquet"
-TRAIN_DATA_PATH = PROCESSED_DATA_DIR / "train.parquet"
-VAL_DATA_PATH = PROCESSED_DATA_DIR / "val.parquet"
-TEST_DATA_PATH = PROCESSED_DATA_DIR / "test.parquet"
+VNINDEX_CLEANED_PATH = DATA_PROCESSED_DIR / "vnindex_cleaned.csv"
+VNINDEX_FEATURES_PATH = DATA_PROCESSED_DIR / "vnindex_features.parquet"
+TRAIN_DATA_PATH = DATA_PROCESSED_DIR / "train.parquet"
+VAL_DATA_PATH = DATA_PROCESSED_DIR / "val.parquet"
+TEST_DATA_PATH = DATA_PROCESSED_DIR / "test.parquet"
 
-# Đường dẫn kết quả đầu ra
+# Đường dẫn bảng tổng hợp kết quả
 COMPARISON_RESULTS_PATH = OUTPUTS_DIR / "comparison_results.csv"
 
-# Tham số thị trường & thời gian
-INDEX_SYMBOL = "VNINDEX"
+# Cấu hình dữ liệu chứng khoán (vnstock 6.x dùng nguồn 'dnse' đã cấu hình API key)
+SYMBOL = "VNINDEX"
+INDEX_SYMBOL = SYMBOL
+SOURCE = "dnse"
 SECTOR_SYMBOLS = ["VCB", "BID", "VHM", "VIC", "HPG", "FPT", "MWG", "GAS", "VNM", "MSN"]
 START_DATE = "2020-01-01"
-END_DATE = "2026-12-31"
-TARGET_COL = "close"
+END_DATE = "2026-12-01"
 DATE_COL = "time"
+TARGET_COL = "close"
 
-# Tỷ lệ chia tập dữ liệu theo trục thời gian (70% : 20% : 10%)
+# Tỷ lệ chia dữ liệu theo trục thời gian (không shuffle)
 TRAIN_RATIO = 0.70
 VAL_RATIO = 0.20
 TEST_RATIO = 0.10
 
-# Tham số huấn luyện và tái lập thực nghiệm
+# Cấu hình trượt cửa sổ (Sliding Window) cho Deep Learning
+WINDOW_SIZE = 20        # Dùng 20 phiên quá khứ để dự báo phiên tiếp theo
+FORECAST_HORIZON = 1    # Dự báo trước 1 phiên (t+1)
 RANDOM_SEED = 42
-WINDOW_SIZE = 20
-FORECAST_HORIZON = 1
 FIGURE_DPI = 300
-

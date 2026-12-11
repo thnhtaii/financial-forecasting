@@ -17,3 +17,6 @@ ENV/
 .DS_Store
 Thumbs.db
 
+# Biến môi trường
+.env
+
