@@ -58,9 +58,12 @@ pip install -r requirements.txt
 
 ## 3. Hướng dẫn vận hành
 
-1. **Tải dữ liệu thị trường (VN-Index):**
+1. **Tải và kiểm tra dữ liệu gốc (VN-Index + GDP World Bank):**
    ```bash
-   python -c "from src.data_loader import fetch_vnindex_data; fetch_vnindex_data()"
+   # Chỉ kiểm tra chất lượng dữ liệu gốc đã có (không ghi đè)
+   python -m src.data_loader
+   # Tải mới khi data/raw/ chưa có tệp (tệp đã tồn tại sẽ được bảo vệ, cần --overwrite nếu thực sự muốn tải lại)
+   python -m src.data_loader --fetch
    ```
 2. **Chạy pipeline tiền xử lý & huấn luyện:**
    ```bash
