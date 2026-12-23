@@ -18,7 +18,9 @@ FIGURES_DIR = OUTPUT_FIGURES_DIR
 
 # Đường dẫn tệp dữ liệu gốc (tuyệt đối không chỉnh sửa tay)
 VNINDEX_RAW_PATH = DATA_RAW_DIR / "vnindex_daily_2020_2026.csv"
+GLOBAL_MARKET_RAW_PATH = DATA_RAW_DIR / "global_market_daily_2020_2026.csv"
 SECTOR_STOCKS_RAW_PATH = DATA_RAW_DIR / "sector_stocks_raw.parquet"
+VN_MACRO_MONTHLY_RAW_PATH = DATA_RAW_DIR / "vn_macro_monthly_2020_2026.csv"
 GDP_RAW_DIR = DATA_RAW_DIR / "API_NY.GDP.MKTP.KD.ZG_DS2_en_csv_v2_258059"
 GDP_RAW_CSV_PATH = GDP_RAW_DIR / "API_NY.GDP.MKTP.KD.ZG_DS2_en_csv_v2_258059.csv"
 
@@ -38,9 +40,37 @@ INDEX_SYMBOL = SYMBOL
 SOURCE = "dnse"
 SECTOR_SYMBOLS = ["VCB", "BID", "VHM", "VIC", "HPG", "FPT", "MWG", "GAS", "VNM", "MSN"]
 START_DATE = "2020-01-01"
+GLOBAL_START_DATE = "2019-12-01"  # Tải dư 1 tháng để tính log_return và lag đầu 2020 không bị hụt
 END_DATE = "2026-12-01"
 DATE_COL = "time"
 TARGET_COL = "close"
+
+# Danh sách yếu tố liên thị trường quốc tế (tải từ Yahoo Finance qua yfinance)
+GLOBAL_TICKERS = {
+    "sp500": "^GSPC",       # S&P 500 (Mỹ)
+    "nasdaq": "^IXIC",      # Nasdaq Composite (Mỹ)
+    "dowjones": "^DJI",     # Dow Jones (Mỹ)
+    "vix": "^VIX",          # Chỉ số sợ hãi VIX
+    "dxy": "DX-Y.NYB",      # Chỉ số sức mạnh đồng USD
+    "usdvnd": "VND=X",      # Tỷ giá USD/VND
+    "us10y": "^TNX",        # Lợi suất TPCP Mỹ 10 năm
+    "brent_oil": "BZ=F",    # Giá dầu thô Brent
+    "gold": "GC=F",         # Giá vàng thế giới
+    "nikkei225": "^N225",   # Chứng khoán Nhật Bản (Châu Á)
+    "hangseng": "^HSI",     # Chứng khoán Hồng Kông (Châu Á)
+}
+
+# Các biến thị trường Mỹ/quốc tế đóng cửa sau giờ giao dịch HOSE (cần shift(1) khi dự báo ngày t)
+GLOBAL_LAGGED_COLS = [
+    "sp500",
+    "nasdaq",
+    "dowjones",
+    "vix",
+    "dxy",
+    "us10y",
+    "brent_oil",
+    "gold",
+]
 
 # Tỷ lệ chia dữ liệu theo trục thời gian (không shuffle)
 TRAIN_RATIO = 0.70
