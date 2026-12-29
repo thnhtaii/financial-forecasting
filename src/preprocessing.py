@@ -1,12 +1,22 @@
 """Tiền xử lý chuỗi thời gian, chia tập 70:20:10, chuẩn hóa tránh data leakage và tạo Sliding Window."""
 
-from typing import List, Optional, Tuple
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
-from src.config import DATE_COL, TARGET_COL, TEST_RATIO, TRAIN_RATIO, VAL_RATIO, WINDOW_SIZE
+from src.config import (
+    DATE_COL,
+    TARGET_COL,
+    TEST_RATIO,
+    TRAIN_RATIO,
+    VAL_RATIO,
+    VNINDEX_CLEANED_PATH,
+    VNINDEX_RAW_PATH,
+    WINDOW_SIZE,
+)
 
 
 def clean_time_series(
@@ -14,18 +24,96 @@ def clean_time_series(
     date_col: str = DATE_COL,
     fill_method: str = "ffill",
 ) -> pd.DataFrame:
-    """Sắp xếp theo trục thời gian, loại trùng lặp ngày và xử lý giá trị thiếu."""
-    cleaned = df.copy()
-    cleaned[date_col] = pd.to_datetime(cleaned[date_col])
-    cleaned = cleaned.sort_values(date_col).drop_duplicates(subset=[date_col], keep="last")
+    """Làm sạch chuỗi thời gian: chuẩn hóa ngày, sắp xếp tăng dần, loại trùng lặp và xử lý missing.
 
+    Lưu ý chống rò rỉ dữ liệu (data leakage):
+    - Chỉ sử dụng điền xuôi theo chiều thời gian (forward-fill) và loại bỏ các dòng
+      thiếu ở đầu chuỗi (nếu có), tuyệt đối không dùng backward-fill (bfill).
+    """
+    cleaned = df.copy()
+    cleaned[date_col] = pd.to_datetime(cleaned[date_col], errors="coerce")
+    cleaned = cleaned.dropna(subset=[date_col])
+
+    # Chuẩn hóa về ngày không múi giờ (YYYY-MM-DD theo giờ Việt Nam)
+    if cleaned[date_col].dt.tz is not None:
+        cleaned[date_col] = (
+            cleaned[date_col].dt.tz_convert("Asia/Ho_Chi_Minh").dt.tz_localize(None)
+        )
+    cleaned[date_col] = cleaned[date_col].dt.normalize()
+
+    # Sắp xếp tăng dần theo thời gian và loại ngày trùng lặp
+    cleaned = cleaned.sort_values(date_col).drop_duplicates(
+        subset=[date_col], keep="last"
+    )
+
+    # Xử lý giá trị thiếu theo đúng chiều nhân quả (không dùng bfill)
     if fill_method == "ffill":
-        cleaned = cleaned.ffill().bfill()
+        cleaned = cleaned.ffill()
     elif fill_method == "interpolate":
         num_cols = cleaned.select_dtypes(include=[np.number]).columns
-        cleaned[num_cols] = cleaned[num_cols].interpolate(method="linear").bfill().ffill()
+        cleaned[num_cols] = cleaned[num_cols].interpolate(
+            method="linear", limit_direction="forward"
+        )
+    elif fill_method != "drop":
+        raise ValueError("fill_method chỉ hỗ trợ 'ffill', 'interpolate' hoặc 'drop'.")
 
-    return cleaned.reset_index(drop=True)
+    cleaned = cleaned.dropna().reset_index(drop=True)
+    return cleaned
+
+
+def validate_cleaned_series(
+    df: pd.DataFrame,
+    date_col: str = DATE_COL,
+) -> Dict[str, object]:
+    """Kiểm tra chất lượng chuỗi thời gian OHLCV sau khi làm sạch."""
+    dates = pd.to_datetime(df[date_col])
+    report: Dict[str, object] = {
+        "rows": int(len(df)),
+        "start": dates.min().date().isoformat() if len(df) > 0 else None,
+        "end": dates.max().date().isoformat() if len(df) > 0 else None,
+        "missing_values": int(df.isna().sum().sum()),
+        "duplicate_dates": int(dates.duplicated().sum()),
+        "is_sorted": bool(dates.is_monotonic_increasing),
+    }
+
+    ohlc_cols = ["open", "high", "low", "close"]
+    if all(col in df.columns for col in ohlc_cols):
+        ohlc_violations = (
+            (df["high"] < df[["open", "close", "low"]].max(axis=1))
+            | (df["low"] > df[["open", "close", "high"]].min(axis=1))
+        )
+        report["ohlc_violations"] = int(ohlc_violations.sum())
+        report["non_positive_prices"] = int((df[ohlc_cols] <= 0).any(axis=1).sum())
+
+    if "volume" in df.columns:
+        report["non_positive_volume"] = int((df["volume"] <= 0).sum())
+
+    return report
+
+
+def preprocess_vnindex(
+    raw_path: Path = VNINDEX_RAW_PATH,
+    output_path: Path = VNINDEX_CLEANED_PATH,
+    fill_method: str = "ffill",
+) -> Tuple[pd.DataFrame, Dict[str, object]]:
+    """Đọc dữ liệu VN-Index gốc, làm sạch và xuất tệp chuẩn ra data/processed/."""
+    raw_path = Path(raw_path)
+    if not raw_path.exists():
+        raise FileNotFoundError(
+            f"Không tìm thấy dữ liệu gốc tại {raw_path}. "
+            "Hãy chạy `python -m src.data_loader --fetch` trước."
+        )
+
+    raw_df = pd.read_csv(raw_path)
+    cleaned_df = clean_time_series(raw_df, date_col=DATE_COL, fill_method=fill_method)
+    report = validate_cleaned_series(cleaned_df, date_col=DATE_COL)
+    report["raw_rows"] = int(len(raw_df))
+    report["dropped_rows"] = int(len(raw_df) - len(cleaned_df))
+
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    cleaned_df.to_csv(output_path, index=False)
+    return cleaned_df, report
 
 
 def chronological_split(
@@ -88,4 +176,24 @@ def create_sliding_windows(
         y.append(target_slice if horizon > 1 else target_slice[0])
 
     return np.asarray(X, dtype=np.float32), np.asarray(y, dtype=np.float32)
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        description="Tiền xử lý dữ liệu VN-Index gốc và xuất data/processed/vnindex_cleaned.csv."
+    )
+    parser.add_argument(
+        "--fill-method",
+        choices=["ffill", "interpolate", "drop"],
+        default="ffill",
+        help="Phương pháp xử lý giá trị thiếu theo chiều nhân quả (mặc định: ffill).",
+    )
+    args = parser.parse_args()
+
+    _, report = preprocess_vnindex(fill_method=args.fill_method)
+    print(f"=== Đã xuất dữ liệu sạch: {VNINDEX_CLEANED_PATH} ===")
+    for key, value in report.items():
+        print(f"  {key}: {value}")
 
