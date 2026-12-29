@@ -27,6 +27,8 @@ GDP_RAW_CSV_PATH = GDP_RAW_DIR / "API_NY.GDP.MKTP.KD.ZG_DS2_en_csv_v2_258059.csv
 # Đường dẫn tệp dữ liệu đã xử lý
 VNINDEX_CLEANED_PATH = DATA_PROCESSED_DIR / "vnindex_cleaned.csv"
 VNINDEX_FEATURES_PATH = DATA_PROCESSED_DIR / "vnindex_features.parquet"
+MULTIVARIATE_DAILY_PATH = DATA_PROCESSED_DIR / "multivariate_daily.parquet"
+MULTIVARIATE_STATIONARY_PATH = DATA_PROCESSED_DIR / "multivariate_stationary.parquet"
 TRAIN_DATA_PATH = DATA_PROCESSED_DIR / "train.parquet"
 VAL_DATA_PATH = DATA_PROCESSED_DIR / "val.parquet"
 TEST_DATA_PATH = DATA_PROCESSED_DIR / "test.parquet"
@@ -71,6 +73,9 @@ GLOBAL_LAGGED_COLS = [
     "brent_oil",
     "gold",
 ]
+
+# Các biến lãi suất/biến động chuyển sang chuỗi dừng bằng sai phân bậc 1 (thay vì log_return)
+GLOBAL_DIFF_COLS = ["vix", "us10y"]
 
 # Tỷ lệ chia dữ liệu theo trục thời gian (không shuffle)
 TRAIN_RATIO = 0.70
