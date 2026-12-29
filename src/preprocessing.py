@@ -9,6 +9,11 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 from src.config import (
     DATE_COL,
+    GLOBAL_DIFF_COLS,
+    GLOBAL_MARKET_RAW_PATH,
+    MULTIVARIATE_DAILY_PATH,
+    MULTIVARIATE_STATIONARY_PATH,
+    SECTOR_STOCKS_RAW_PATH,
     TARGET_COL,
     TEST_RATIO,
     TRAIN_RATIO,
@@ -116,6 +121,204 @@ def preprocess_vnindex(
     return cleaned_df, report
 
 
+def _normalize_date_series(series: pd.Series) -> pd.Series:
+    """Chuyển cột thời gian về ngày chuẩn YYYY-MM-DD không múi giờ (theo giờ Việt Nam)."""
+    dt = pd.to_datetime(series, errors="coerce")
+    if dt.dt.tz is not None:
+        dt = dt.dt.tz_convert("Asia/Ho_Chi_Minh").dt.tz_localize(None)
+    return dt.dt.normalize()
+
+
+def _merge_strict_past_columns(
+    base_df: pd.DataFrame,
+    exog_df: pd.DataFrame,
+    exog_date_col: str,
+    value_cols: List[str],
+    base_date_col: str = DATE_COL,
+    suffix: str = "_lag1",
+) -> pd.DataFrame:
+    """Ghép các biến ngoại sinh theo nguyên tắc nhân quả chặt (strictly past: date_exog < date_vn).
+
+    Dùng `pd.merge_asof(..., direction='backward', allow_exact_matches=False)` trên từng biến
+    (đã bỏ NaN ngày nghỉ lễ) nên:
+    1. Tuyệt đối không gây look-ahead bias (mọi biến ngoại sinh ở dòng ngày t đều đóng cửa
+       trước khi phiên HOSE ngày t mở cửa).
+    2. Tự động lấy phiên đóng cửa gần nhất trước đó khi thị trường nước ngoài nghỉ lễ
+       (tương đương forward-fill, không bao giờ backward-fill).
+    """
+    result = base_df.copy()
+    exog_work = exog_df.copy()
+    exog_work[exog_date_col] = _normalize_date_series(exog_work[exog_date_col])
+
+    for col in value_cols:
+        if col not in exog_work.columns:
+            continue
+        sub = (
+            exog_work[[exog_date_col, col]]
+            .dropna(subset=[exog_date_col, col])
+            .sort_values(exog_date_col)
+            .drop_duplicates(subset=[exog_date_col], keep="last")
+            .rename(columns={exog_date_col: "_exog_date", col: f"{col}{suffix}"})
+        )
+        merged = pd.merge_asof(
+            result[[base_date_col]],
+            sub,
+            left_on=base_date_col,
+            right_on="_exog_date",
+            direction="backward",
+            allow_exact_matches=False,
+        )
+        result[f"{col}{suffix}"] = merged[f"{col}{suffix}"].to_numpy()
+
+    return result
+
+
+def build_multivariate_dataset(
+    vnindex_df: pd.DataFrame,
+    global_df: pd.DataFrame,
+    sector_df: Optional[pd.DataFrame] = None,
+    date_col: str = DATE_COL,
+) -> pd.DataFrame:
+    """Ghép bảng đa biến chuẩn theo trục ngày giao dịch VN-Index (chống look-ahead bias).
+
+    Gồm:
+    - VN-Index OHLCV tại ngày t (`open`, `high`, `low`, `close`, `volume`).
+    - 11 yếu tố liên thị trường quốc tế từ phiên gần nhất trước ngày t (`*_lag1`).
+    - 10 cổ phiếu trụ theo ngành tại Việt Nam từ phiên gần nhất trước ngày t (`*_lag1`).
+    """
+    base = vnindex_df.copy()
+    base[date_col] = _normalize_date_series(base[date_col])
+    base = (
+        base.dropna(subset=[date_col])
+        .sort_values(date_col)
+        .drop_duplicates(subset=[date_col], keep="last")
+        .reset_index(drop=True)
+    )
+
+    # 1. Ghép các yếu tố liên thị trường quốc tế (tất cả strictly < ngày t)
+    global_date_col = "date" if "date" in global_df.columns else global_df.columns[0]
+    global_cols = [c for c in global_df.columns if c != global_date_col]
+    merged = _merge_strict_past_columns(
+        base,
+        global_df,
+        exog_date_col=global_date_col,
+        value_cols=global_cols,
+        base_date_col=date_col,
+        suffix="_lag1",
+    )
+
+    # 2. Pivot và ghép rổ cổ phiếu trụ theo ngành (strictly < ngày t để tránh target leakage)
+    if sector_df is not None and not sector_df.empty:
+        sec = sector_df.copy()
+        sec[date_col] = _normalize_date_series(sec[date_col])
+        sec_pivot = (
+            sec.pivot_table(
+                index=date_col,
+                columns="symbol",
+                values="close",
+                aggfunc="last",
+            )
+            .sort_index()
+            .reset_index()
+        )
+        sec_pivot.columns = [
+            date_col if c == date_col else str(c).lower() for c in sec_pivot.columns
+        ]
+        sector_cols = [c for c in sec_pivot.columns if c != date_col]
+        merged = _merge_strict_past_columns(
+            merged,
+            sec_pivot,
+            exog_date_col=date_col,
+            value_cols=sector_cols,
+            base_date_col=date_col,
+            suffix="_lag1",
+        )
+
+    # Loại các dòng đầu tiên (thường là dòng đầu 2020-01-02 chưa có cổ phiếu trụ t-1)
+    merged = merged.dropna().reset_index(drop=True)
+    return merged
+
+
+def build_stationary_multivariate(
+    multivariate_df: pd.DataFrame,
+    date_col: str = DATE_COL,
+    target_col: str = TARGET_COL,
+    diff_base_cols: Optional[List[str]] = None,
+) -> pd.DataFrame:
+    """Chuyển bảng đa biến sang chuỗi dừng phục vụ kiểm định Tương quan, VIF, Granger và BIC.
+
+    - Chuỗi giá / chỉ số -> lợi suất logarit: ln(x_t / x_{t-1}).
+    - Biến lãi suất / chỉ số biến động (vix, us10y) -> sai phân bậc 1: x_t - x_{t-1}.
+    """
+    diff_set = set(diff_base_cols if diff_base_cols is not None else GLOBAL_DIFF_COLS)
+    df = multivariate_df.sort_values(date_col).reset_index(drop=True)
+
+    out = pd.DataFrame({date_col: df[date_col]})
+    out["vnindex_log_return"] = np.log(df[target_col] / df[target_col].shift(1))
+
+    exog_cols = [c for c in df.columns if c.endswith("_lag1")]
+    for col in exog_cols:
+        base_name = col[: -len("_lag1")]
+        if base_name in diff_set:
+            out[f"{col}_diff"] = df[col].diff()
+        else:
+            out[f"{col}_log_return"] = np.log(df[col] / df[col].shift(1))
+
+    out = out.replace([np.inf, -np.inf], np.nan).dropna().reset_index(drop=True)
+    return out
+
+
+def preprocess_multivariate(
+    vnindex_path: Path = VNINDEX_CLEANED_PATH,
+    global_path: Path = GLOBAL_MARKET_RAW_PATH,
+    sector_path: Path = SECTOR_STOCKS_RAW_PATH,
+    daily_output_path: Path = MULTIVARIATE_DAILY_PATH,
+    stationary_output_path: Path = MULTIVARIATE_STATIONARY_PATH,
+) -> Tuple[pd.DataFrame, pd.DataFrame, Dict[str, object]]:
+    """Tạo và lưu đồng bộ 2 bảng đa biến chuẩn vào data/processed/."""
+    vnindex_path = Path(vnindex_path)
+    if not vnindex_path.exists():
+        vnindex_df, _ = preprocess_vnindex()
+    else:
+        vnindex_df = pd.read_csv(vnindex_path)
+
+    global_path = Path(global_path)
+    if not global_path.exists():
+        raise FileNotFoundError(
+            f"Không tìm thấy dữ liệu quốc tế tại {global_path}. "
+            "Hãy chạy `python -m src.data_loader --fetch-global` trước."
+        )
+    global_df = pd.read_csv(global_path)
+
+    sector_df = None
+    sector_path = Path(sector_path)
+    if sector_path.exists():
+        sector_df = pd.read_parquet(sector_path)
+
+    daily_df = build_multivariate_dataset(vnindex_df, global_df, sector_df)
+    stationary_df = build_stationary_multivariate(daily_df)
+
+    daily_output_path = Path(daily_output_path)
+    stationary_output_path = Path(stationary_output_path)
+    daily_output_path.parent.mkdir(parents=True, exist_ok=True)
+    daily_df.to_parquet(daily_output_path, index=False)
+    stationary_df.to_parquet(stationary_output_path, index=False)
+
+    report: Dict[str, object] = {
+        "daily_rows": int(len(daily_df)),
+        "daily_cols": int(daily_df.shape[1]),
+        "daily_start": daily_df[DATE_COL].min().date().isoformat(),
+        "daily_end": daily_df[DATE_COL].max().date().isoformat(),
+        "daily_missing": int(daily_df.isna().sum().sum()),
+        "stationary_rows": int(len(stationary_df)),
+        "stationary_cols": int(stationary_df.shape[1]),
+        "stationary_start": stationary_df[DATE_COL].min().date().isoformat(),
+        "stationary_end": stationary_df[DATE_COL].max().date().isoformat(),
+        "stationary_missing": int(stationary_df.isna().sum().sum()),
+    }
+    return daily_df, stationary_df, report
+
+
 def chronological_split(
     df: pd.DataFrame,
     train_ratio: float = TRAIN_RATIO,
@@ -182,7 +385,7 @@ if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser(
-        description="Tiền xử lý dữ liệu VN-Index gốc và xuất data/processed/vnindex_cleaned.csv."
+        description="Tiền xử lý dữ liệu VN-Index và ghép bảng đa biến chuẩn vào data/processed/."
     )
     parser.add_argument(
         "--fill-method",
@@ -190,10 +393,21 @@ if __name__ == "__main__":
         default="ffill",
         help="Phương pháp xử lý giá trị thiếu theo chiều nhân quả (mặc định: ffill).",
     )
+    parser.add_argument(
+        "--multivariate",
+        action="store_true",
+        help="Ghép bảng đa biến (VN-Index + quốc tế + cổ phiếu ngành dịch trễ t-1) và bảng chuỗi dừng.",
+    )
     args = parser.parse_args()
 
     _, report = preprocess_vnindex(fill_method=args.fill_method)
     print(f"=== Đã xuất dữ liệu sạch: {VNINDEX_CLEANED_PATH} ===")
     for key, value in report.items():
         print(f"  {key}: {value}")
+
+    if args.multivariate:
+        _, _, mv_report = preprocess_multivariate()
+        print(f"\n=== Đã xuất bảng đa biến: {MULTIVARIATE_DAILY_PATH.name} & {MULTIVARIATE_STATIONARY_PATH.name} ===")
+        for key, value in mv_report.items():
+            print(f"  {key}: {value}")
 
